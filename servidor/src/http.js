@@ -64,8 +64,8 @@ export function lerCookies(req) {
     return saida;
 }
 
-export function montarCookie(nome, valor, { maxAgeS, seguro }) {
-    const partes = [`${nome}=${valor}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${maxAgeS}`];
+export function montarCookie(nome, valor, { maxAgeS, seguro, mesmoSite = 'Lax' }) {
+    const partes = [`${nome}=${valor}`, 'Path=/', 'HttpOnly', `SameSite=${mesmoSite}`, `Max-Age=${maxAgeS}`];
     if (seguro) partes.push('Secure');
     return partes.join('; ');
 }

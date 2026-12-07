@@ -103,6 +103,24 @@ const MIGRACOES = [
         ALTER TABLE usuarios ADD COLUMN desativada_em TEXT;
         ALTER TABLE usuarios ADD COLUMN email_anterior TEXT;
     `),
+    // 6: painel de administracao. Sessao propria (separada das dos usuarios) e registro de quem abriu o conteudo de cada conta.
+    (db) =>
+        db.exec(`
+        CREATE TABLE admin_sessoes (
+            id TEXT PRIMARY KEY,
+            token_hash TEXT NOT NULL UNIQUE,
+            email TEXT NOT NULL,
+            criada_em TEXT NOT NULL,
+            ultimo_uso TEXT NOT NULL
+        );
+        CREATE TABLE admin_acessos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            quando TEXT NOT NULL,
+            admin_email TEXT NOT NULL,
+            acao TEXT NOT NULL,
+            usuario_id INTEGER
+        );
+    `),
 ];
 
 export function abrirBanco(caminho, { ateVersao = MIGRACOES.length } = {}) {

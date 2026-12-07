@@ -1,7 +1,8 @@
 import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { abrirBanco } from './db.js';
 import {
-    ANONIMA_IP_ESPERA_MS, ANONIMAS_POR_DIA_GLOBAL, ANONIMAS_POR_HORA_GLOBAL, ANONIMAS_POR_IP_POR_DIA, ENVIOS_POR_HORA_GLOBAL, LIMITE_CORPO_AUTH, LIMITE_CORPO_SYNC, SESSAO_MS,
+    ANONIMA_IP_ESPERA_MS, ANONIMAS_POR_DIA_GLOBAL, ANONIMAS_POR_HORA_GLOBAL, ANONIMAS_POR_IP_POR_DIA, ENVIOS_POR_HORA_GLOBAL, LIMITE_CORPO_AUTH, LIMITE_CORPO_SYNC, SESSAO_MS, ADMIN_MAX_MS,
 } from './config.js';
 import {
     ErroHttp, criarRoteador, lerCookies, lerCorpo, montarCookie, responder,
@@ -10,10 +11,19 @@ import { baseDoEmail, chaveIp } from './ip.js';
 import { criarLimitador } from './limites.js';
 import { criarAuth, normalizarEmail } from './auth.js';
 import { criarSync } from './sync.js';
-import { mensagemCodigo, mensagemContaEncerrada } from './email.js';
+import { mensagemCodigo, mensagemCodigoAdmin, mensagemContaEncerrada } from './email.js';
+import { criarAdmin } from './admin.js';
 
 const METODOS_QUE_MUDAM = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const HORA = 60 * 60 * 1000;
+const PAGINA_ADMIN = {
+    '/': ['index.html', 'text/html; charset=utf-8'],
+    '/cartas.js': ['cartas.js', 'text/javascript; charset=utf-8'],
+    '/admin.js': ['admin.js', 'text/javascript; charset=utf-8'],
+    '/admin.css': ['admin.css', 'text/css; charset=utf-8'],
+};
+// O painel só carrega do próprio host: nada de terceiros, nem script, nem estilo, nem imagem de fora.
+const CSP_ADMIN = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /**
  * Monta o servidor. Tudo o que depende do mundo de fora entra por parâmetro (banco, e-mail, relógio, log),
@@ -28,6 +38,8 @@ export function criarApp({ config, db = abrirBanco(config.caminhoBanco), email, 
     const origens = new Set(config.origens);
     const nomeCookie = config.cookieSeguro ? '__Host-aeon' : 'aeon';
     const envios = new Set();
+    const admin = config.admin ? criarAdmin({ db, config, relogio, auth }) : null;
+    const nomeCookieAdmin = config.cookieSeguro ? '__Host-aeon-admin' : 'aeon-admin';
 
     /** Envia sem esperar, para o tempo de resposta não revelar nada. Falha vai para o log, sem o endereço. */
     function enviarEmail(para, mensagem) {
@@ -52,6 +64,7 @@ export function criarApp({ config, db = abrirBanco(config.caminhoBanco), email, 
         if (!r.ok) throw new ErroHttp(429, 'muitos_pedidos', { espera_s: r.esperaS });
     };
 
+    const cookieAdmin = (token, maxAgeS) => montarCookie(nomeCookieAdmin, token, { maxAgeS, seguro: config.cookieSeguro, mesmoSite: 'Strict' });
     const rotas = criarRoteador();
 
     rotas.adicionar('GET', '/v1/saude', { livre: true, semOrigem: true }, async () => ({ corpo: { ok: true } }));
@@ -189,6 +202,60 @@ export function criarApp({ config, db = abrirBanco(config.caminhoBanco), email, 
         return { corpo: { ok: true, contas: resta }, cabecalhos: resta.length ? {} : { 'Set-Cookie': cookieSessao('', 0) } };
     });
 
+    if (admin) {
+        // Painel de administração. Só responde no host do painel (ADMIN_HOST); na API essas rotas não existem.
+        const opcoesAdmin = (extra = {}) => ({ admin: true, ...extra });
+        for (const [caminho, [arquivo, tipo]] of Object.entries(PAGINA_ADMIN)) {
+            const texto = readFileSync(new URL(`./admin-web/${arquivo}`, import.meta.url), 'utf8');
+            rotas.adicionar('GET', caminho, opcoesAdmin({ livre: true }), async () => ({ bruto: { tipo, texto } }));
+        }
+
+        rotas.adicionar('POST', '/v1/admin/auth/pedir', opcoesAdmin({ livre: true, limiteCorpo: LIMITE_CORPO_AUTH }), async ({ req, corpo }) => {
+            const e = normalizarEmail(corpo.email);
+            if (!e) throw new ErroHttp(400, 'email_invalido');
+            limiteOuErro(`admin-pedir-ip:${chaveIp(ipDe(req))}`, 5, HORA);
+            limiteOuErro('admin-pedir-global', 10, HORA);
+            let codigo = null;
+            try {
+                codigo = admin.novoCodigo(e);
+            } catch (err) {
+                if (!(err instanceof ErroHttp)) throw err; // espera de reenvio ou bloqueio: de fora, a resposta é a mesma
+            }
+            if (codigo) enviarEmail(e, mensagemCodigoAdmin(codigo));
+            return { status: 202, corpo: { ok: true } };
+        });
+
+        rotas.adicionar('POST', '/v1/admin/auth/confirmar', opcoesAdmin({ livre: true, limiteCorpo: LIMITE_CORPO_AUTH }), async ({ req, corpo }) => {
+            limiteOuErro(`admin-confirmar-ip:${chaveIp(ipDe(req))}`, 10, 15 * 60 * 1000);
+            const e = normalizarEmail(corpo.email);
+            const r = e ? admin.entrar(e, corpo.codigo) : null;
+            if (!r) throw new ErroHttp(400, 'codigo_invalido');
+            return { corpo: { ok: true }, cabecalhos: { 'Set-Cookie': cookieAdmin(r.token, Math.floor(ADMIN_MAX_MS / 1000)) } };
+        });
+
+        rotas.adicionar('POST', '/v1/admin/auth/sair', opcoesAdmin(), async ({ adminSessao }) => {
+            admin.sair(adminSessao);
+            return { corpo: { ok: true }, cabecalhos: { 'Set-Cookie': cookieAdmin('', 0) } };
+        });
+
+        rotas.adicionar('GET', '/v1/admin/eu', opcoesAdmin(), async ({ adminSessao }) => ({ corpo: { email: adminSessao.email } }));
+        rotas.adicionar('GET', '/v1/admin/resumo', opcoesAdmin(), async () => ({ corpo: admin.resumo() }));
+        rotas.adicionar('GET', '/v1/admin/contas', opcoesAdmin(), async ({ url }) => ({
+            corpo: admin.contas({
+                busca: url.searchParams.get('busca'),
+                filtro: url.searchParams.get('filtro'),
+                ordem: url.searchParams.get('ordem'),
+                pagina: url.searchParams.get('pagina') || 1,
+            }),
+        }));
+        rotas.adicionar('GET', '/v1/admin/contas/:id', opcoesAdmin(), async ({ params, adminSessao }) => {
+            const id = Number(params.id);
+            if (!Number.isInteger(id) || id < 1) throw new ErroHttp(404, 'nao_encontrado');
+            return { corpo: admin.conta(id, adminSessao.email) };
+        });
+        rotas.adicionar('GET', '/v1/admin/acessos', opcoesAdmin(), async () => ({ corpo: admin.acessos() }));
+    }
+
     async function tratar(req, res) {
         const inicio = relogio();
         let url;
@@ -216,38 +283,61 @@ export function criarApp({ config, db = abrirBanco(config.caminhoBanco), email, 
             const achado = rotas.achar(req.method, caminho);
             const semOrigem = achado.rota && achado.rota.opcoes.semOrigem;
 
-            if (origem !== undefined && !origemOk && !semOrigem) throw new ErroHttp(403, 'origem_nao_permitida');
-            if (origemOk) {
-                cabecalhos['Access-Control-Allow-Origin'] = origem;
-                cabecalhos['Access-Control-Allow-Credentials'] = 'true';
+            const ehAdmin = !!(achado.rota && achado.rota.opcoes.admin);
+            if (ehAdmin) {
+                // Painel: só no host dele (a API não o revela) e só do mesmo site, sem CORS.
+                const host = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
+                if (!admin || host !== config.admin.host) throw new ErroHttp(404, 'nao_encontrado');
+                const origemDoPainel = origem !== undefined && config.admin.origens.includes(origem);
+                if (origem !== undefined && !origemDoPainel) throw new ErroHttp(403, 'origem_nao_permitida');
+                if (METODOS_QUE_MUDAM.has(req.method) && !origemDoPainel) throw new ErroHttp(403, 'origem_nao_permitida');
+            } else {
+                if (origem !== undefined && !origemOk && !semOrigem) throw new ErroHttp(403, 'origem_nao_permitida');
+                if (origemOk) {
+                    cabecalhos['Access-Control-Allow-Origin'] = origem;
+                    cabecalhos['Access-Control-Allow-Credentials'] = 'true';
+                }
+                if (req.method === 'OPTIONS') {
+                    if (!origemOk) throw new ErroHttp(403, 'origem_nao_permitida');
+                    status = 204;
+                    res.writeHead(204, {
+                        ...cabecalhos,
+                        'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+                        'Access-Control-Allow-Headers': 'Content-Type, X-Aeon-Conta',
+                        'Access-Control-Max-Age': '600',
+                    });
+                    return res.end();
+                }
+                // Pedidos que mudam dados só valem se vierem do app (checagem de Origin, além do SameSite do cookie).
+                if (METODOS_QUE_MUDAM.has(req.method) && !origemOk) throw new ErroHttp(403, 'origem_nao_permitida');
             }
-            if (req.method === 'OPTIONS') {
-                if (!origemOk) throw new ErroHttp(403, 'origem_nao_permitida');
-                status = 204;
-                res.writeHead(204, {
-                    ...cabecalhos,
-                    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-                    'Access-Control-Allow-Headers': 'Content-Type, X-Aeon-Conta',
-                    'Access-Control-Max-Age': '600',
-                });
-                return res.end();
-            }
-            // Pedidos que mudam dados só valem se vierem do app (checagem de Origin, além do SameSite do cookie).
-            if (METODOS_QUE_MUDAM.has(req.method) && !origemOk) throw new ErroHttp(403, 'origem_nao_permitida');
 
             if (!achado.rota) throw new ErroHttp(achado.existe ? 405 : 404, achado.existe ? 'metodo_nao_permitido' : 'nao_encontrado');
             const { rota, params } = achado;
 
             let sessao = null;
+            let adminSessao = null;
             if (!rota.opcoes.livre) {
-                const token = lerCookies(req)[nomeCookie];
-                sessao = auth.sessaoDoToken(token, req.headers['x-aeon-conta']);
-                if (!sessao) throw new ErroHttp(401, 'nao_autenticado');
-                usuarioId = sessao.usuario.id;
+                if (ehAdmin) {
+                    adminSessao = admin.sessaoDoToken(lerCookies(req)[nomeCookieAdmin]);
+                    if (!adminSessao) throw new ErroHttp(401, 'nao_autenticado');
+                    limiteOuErro(`admin-api:${adminSessao.id}`, 240, 60 * 1000);
+                } else {
+                    const token = lerCookies(req)[nomeCookie];
+                    sessao = auth.sessaoDoToken(token, req.headers['x-aeon-conta']);
+                    if (!sessao) throw new ErroHttp(401, 'nao_autenticado');
+                    usuarioId = sessao.usuario.id;
+                }
             }
             const corpo = METODOS_QUE_MUDAM.has(req.method) ? await lerCorpo(req, rota.opcoes.limiteCorpo || LIMITE_CORPO_AUTH) : {};
-            const r = await rota.handler({ req, url, params, corpo, sessao });
+            const r = await rota.handler({ req, url, params, corpo, sessao, adminSessao });
             status = r.status || 200;
+            if (r.bruto) {
+                // página do painel (HTML, JS e CSS próprios), com uma política de conteúdo que só aceita o próprio host
+                const buf = Buffer.from(r.bruto.texto, 'utf8');
+                res.writeHead(status, { ...cabecalhos, 'Content-Type': r.bruto.tipo, 'Content-Length': buf.length, 'Content-Security-Policy': CSP_ADMIN });
+                return res.end(buf);
+            }
             const extras = { ...(r.cabecalhos || {}) };
             // Sessão usada: quando o prazo foi renovado no banco, renova também o do cookie.
             if (sessao && sessao.renovou && !extras['Set-Cookie']) {
@@ -293,6 +383,7 @@ export function criarApp({ config, db = abrirBanco(config.caminhoBanco), email, 
         },
         limpar() {
             auth.limpar();
+            if (admin) admin.limpar();
             limites.limpar();
         },
         async fechar() {

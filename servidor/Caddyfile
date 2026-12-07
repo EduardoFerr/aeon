@@ -14,3 +14,19 @@ api.aeonfool.com {
 		}
 	}
 }
+
+# Painel de administração: o mesmo contêiner, em outro host (precisa de ADMIN_EMAIL e ADMIN_HOST no .env).
+dash.aeonfool.com {
+	encode zstd gzip
+	reverse_proxy api:8787
+	log {
+		output stdout
+		format filter {
+			wrap json
+			request>remote_ip delete
+			request>client_ip delete
+			request>headers delete
+			request>tls delete
+		}
+	}
+}

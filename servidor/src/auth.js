@@ -232,6 +232,35 @@ export function criarAuth({ db, config, relogio, fundir }) {
             return r;
         },
 
+        /**
+         * Confere e gasta um código por chave de texto (o painel admin usa "admin:<e-mail>", que nenhum e-mail de usuário
+         * normalizado pode ter). Mesmas regras do login: validade, 5 tentativas, bloqueio. Só diz sim ou não.
+         */
+        verificarCodigo(chave, codigo) {
+            if (typeof codigo !== 'string' || !RE_CODIGO.test(codigo)) return false;
+            const agora = relogio();
+            return transacao(db, () => {
+                const bloqueio = db.prepare('SELECT ate FROM bloqueios WHERE email = ?').get(chave);
+                if (bloqueio && agora < bloqueio.ate) return false;
+                const linha = db.prepare('SELECT semente, expira_em, tentativas FROM codigos WHERE email = ?').get(chave);
+                if (!linha) return false;
+                if (agora > linha.expira_em || linha.tentativas >= CODIGO_TENTATIVAS) {
+                    db.prepare('DELETE FROM codigos WHERE email = ?').run(chave);
+                    return false;
+                }
+                if (!iguais(codigo, codigoDe(chave, linha.semente))) {
+                    const n = linha.tentativas + 1;
+                    if (n >= CODIGO_TENTATIVAS) {
+                        db.prepare('DELETE FROM codigos WHERE email = ?').run(chave);
+                        db.prepare('INSERT OR REPLACE INTO bloqueios (email, ate) VALUES (?, ?)').run(chave, agora + CODIGO_BLOQUEIO_MS);
+                    } else db.prepare('UPDATE codigos SET tentativas = ? WHERE email = ?').run(n, chave);
+                    return false;
+                }
+                db.prepare('DELETE FROM codigos WHERE email = ?').run(chave);
+                return true;
+            });
+        },
+
         /** Conta anônima com sessão nova (aparelho que ainda não tem cookie). -> { token, usuario, contas } */
         criarAnonimo(aparelho) {
             const agoraIso = iso(relogio());
