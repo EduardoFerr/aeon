@@ -39,7 +39,7 @@ test('migrações: v1 vira a versão atual sem perder usuários, itens nem sess�
     v1.prepare("INSERT INTO sessoes (id, token_hash, usuario_id, aparelho, criada_em, ultimo_uso) VALUES ('s', 'h', 1, 'a', 'x', 'x')").run();
     v1.close();
     const v3 = abrirBanco(caminho);
-    assert.equal(v3.prepare('PRAGMA user_version').get().user_version, 5);
+    assert.equal(v3.prepare('PRAGMA user_version').get().user_version, 6);
     assert.equal(v3.prepare('SELECT COUNT(*) AS n FROM itens').get().n, 1);
     assert.equal(v3.prepare('SELECT COUNT(*) AS n FROM sessoes').get().n, 1);
     assert.deepEqual({ ...v3.prepare('SELECT sessao_id, usuario_id FROM sessao_contas').get() }, { sessao_id: 's', usuario_id: 1 });

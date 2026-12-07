@@ -35,6 +35,12 @@ export const LIMITE_ITENS_POR_PEDIDO = 200;
 export const LIMITE_CORPO_SYNC = 6 * 1024 * 1024;
 export const LIMITE_CORPO_AUTH = 8 * 1024;
 export const PAGINA_SYNC = 500;
+/** Painel de administracao: sessao curta, com teto absoluto. */
+export const ADMIN_OCIOSA_MS = 12 * 60 * 60 * 1000;
+export const ADMIN_MAX_MS = 7 * 24 * 60 * 60 * 1000;
+export const ADMIN_MAX_SESSOES = 5;
+export const ADMIN_PAGINA = 25;
+export const ADMIN_ACESSOS_LISTA = 200;
 
 const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
 
@@ -78,6 +84,20 @@ export function lerConfig(env = process.env) {
         if (!/^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/.test(de)) erros.push('EMAIL_DE precisa ser um e-mail (ex.: atendimento@aeonfool.com).');
     }
 
+    // Painel de administração: só liga se os dois forem definidos. O painel fala só no próprio host, nunca no da API.
+    const adminEmail = (env.ADMIN_EMAIL || '').trim().toLowerCase();
+    const adminHost = (env.ADMIN_HOST || '').trim().toLowerCase();
+    let admin = null;
+    if (adminEmail || adminHost) {
+        if (!adminEmail || !adminHost) erros.push('ADMIN_EMAIL e ADMIN_HOST precisam ser definidos juntos.');
+        else {
+            if (!/^[a-z0-9._%+'-]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(adminEmail)) erros.push('ADMIN_EMAIL precisa ser um e-mail.');
+            if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(adminHost)) erros.push('ADMIN_HOST precisa ser só o nome do host (ex.: dash.aeonfool.com), sem https:// nem barra.');
+            else if (origens.some((o) => { try { return new URL(o).hostname === adminHost; } catch { return false; } })) erros.push('ADMIN_HOST não pode ser o mesmo host de uma origem do app.');
+            else admin = { email: adminEmail, host: adminHost, origem: `https://${adminHost}`, origens: [`https://${adminHost}`, ...(producao ? [] : [`http://${adminHost}`, `http://${adminHost}:${Number(env.PORTA || 8787)}`])] };
+        }
+    }
+
     // Em produção o cookie é sempre Secure. Fora dela, só com COOKIE_SEGURO=true (o padrão permite http://localhost).
     const cookieSeguro = producao || env.COOKIE_SEGURO === 'true';
 
@@ -92,6 +112,7 @@ export function lerConfig(env = process.env) {
         origens,
         cookieSeguro,
         confiarProxy: env.CONFIAR_PROXY === 'true',
+        admin,
         emailModo,
         smtp,
         de,

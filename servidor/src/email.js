@@ -105,6 +105,29 @@ export const mensagemCodigo = (codigo) => {
     };
 };
 
+/** Código do painel de administração: mesmo visual, sem falar de "conta" nem de app. */
+export const mensagemCodigoAdmin = (codigo) => {
+    const c = esc(codigo);
+    const corpo = `${paragrafo('Use este código para entrar no painel do Aeon. Digite-o em até 10 minutos. Ele vale uma vez só.')}
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 24px 0;">
+        <tr><td align="center" bgcolor="${COR.cartao2}" style="background:${COR.cartao2};border:1px solid ${COR.linha};border-radius:12px;padding:20px 12px;">
+          <span style="font-family:${MONO};font-size:36px;font-weight:700;letter-spacing:10px;color:${COR.destaque};white-space:nowrap;">${c}</span>
+        </td></tr>
+      </table>
+      ${paragrafo('Se você não pediu este código, pode ignorar este e-mail.')}`;
+    return {
+        assunto: `Código do painel do Aeon: ${codigo}`,
+        texto: [
+            `Seu código de acesso ao painel do Aeon é ${codigo}.`,
+            '',
+            'Digite-o em até 10 minutos. Ele vale uma vez só.',
+            '',
+            'Se você não pediu este código, pode ignorar este e-mail.',
+        ].join('\n'),
+        html: moldura({ previa: `Seu código é ${codigo}. Vale por 10 minutos.`, titulo: 'Código do painel', corpo, rodape: 'Aeon Fool, painel de administração.' }),
+    };
+};
+
 export const mensagemContaEncerrada = () => {
     const corpo = `${paragrafo('Sua conta do Aeon foi encerrada, como você pediu. Ela não aparece mais em nenhum aparelho.')}
       ${paragrafo('O que está neste aparelho continua nele. Se quiser criar um login de novo, é só pedir no app.')}

@@ -10,6 +10,7 @@ Passos, em ordem:
 5. Conferir de ponta a ponta
 6. Backup
 7. Manutenção
+8. Painel de administração
 
 ## 1. DNS
 
@@ -215,6 +216,68 @@ Para restaurar de verdade: `docker compose stop api`, troque `dados/aeon.sqlite`
 ```bash
 docker compose exec -e EMAIL=fulano@exemplo.com api node -e "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync('/dados/aeon.sqlite');d.exec('PRAGMA foreign_keys=ON');console.log(d.prepare('DELETE FROM usuarios WHERE email=?').run(process.env.EMAIL))"
 ```
+
+## 8. Painel de administração
+
+Mesmo contêiner da API, em outro host: `dash.aeonfool.com`. Só você entra, com código por e-mail. Mostra números do servidor, a lista de contas e o conteúdo de cada uma (só leitura). Abrir o conteúdo de uma conta fica registrado na aba Acessos.
+
+**a) DNS** (Hostinger, hPanel, Domínios, DNS):
+
+| Tipo | Nome | Valor | TTL |
+|---|---|---|---|
+| A | dash | 2.25.152.64 | 300 |
+
+```bash
+dig +short dash.aeonfool.com   # deve responder 2.25.152.64
+```
+
+**b) Variáveis** no `/opt/aeon/servidor/.env` (o e-mail é o único que recebe o código do painel):
+
+```
+ADMIN_EMAIL=seu-email@exemplo.com
+ADMIN_HOST=dash.aeonfool.com
+```
+
+**c) Site no Caddy do gataon** (cópia antes, validar, só então recarregar), igual ao da API, apontando para o mesmo contêiner:
+
+```bash
+cp /opt/gataon/Caddyfile /opt/gataon/Caddyfile.bak-$(date +%Y%m%d)
+cat >> /opt/gataon/Caddyfile <<'FIM'
+
+dash.aeonfool.com {
+	encode zstd gzip
+	reverse_proxy aeon-api:8787
+	log {
+		output stdout
+		format filter {
+			wrap json
+			request>remote_ip delete
+			request>client_ip delete
+			request>headers delete
+			request>tls delete
+		}
+	}
+}
+FIM
+docker exec gataon-caddy-1 caddy validate --config /etc/caddy/Caddyfile
+docker exec gataon-caddy-1 caddy reload --config /etc/caddy/Caddyfile
+```
+
+O Caddy preserva o `Host`, que é o que o servidor usa para saber que o pedido é do painel. Num nginx, mantenha `proxy_set_header Host $host;`.
+
+**d) Atualizar o servidor** (a migração 6 cria as tabelas do painel; faça a cópia do banco antes, como nas outras):
+
+```bash
+cd /opt/aeon && git pull --ff-only origin main && cd servidor
+docker compose stop api && cp -a dados dados.antes-mig6
+docker compose up -d --build
+curl -s https://api.aeonfool.com/v1/saude                 # {"ok":true}
+curl -s -o /dev/null -w '%{http_code}\n' https://api.aeonfool.com/v1/admin/resumo   # 404: o painel não existe no host da API
+```
+
+**e) Entrar:** abra `https://dash.aeonfool.com`, digite o e-mail do `ADMIN_EMAIL`, receba o código e digite. A sessão dura até 12 horas sem uso (e no máximo 7 dias).
+
+Segurança do painel, em curto: sessão e cookie separados dos usuários (`SameSite=Strict`), código com 5 tentativas, 5 pedidos de código por hora por IP, página com política de conteúdo que só aceita o próprio host (sem script nem estilo de fora) e nada do que as pessoas escreveram vira HTML. Os logs do servidor seguem sem e-mail nem conteúdo.
 
 ## LGPD, em curto
 

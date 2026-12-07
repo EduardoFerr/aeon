@@ -48,6 +48,22 @@ Sobem o servidor numa porta livre, com banco em memória, e-mail falso e relógi
 
 Pedidos que mudam dados só valem com `Origin` permitido (`ORIGENS_PERMITIDAS`).
 
+### Painel de administração
+
+Só existe se `ADMIN_EMAIL` e `ADMIN_HOST` estiverem no `.env`. Responde apenas no host `ADMIN_HOST` (por exemplo `dash.aeonfool.com`), nunca no da API, e serve a própria página (`/`, `/admin.js`, `/admin.css`, `/cartas.js`) com política de conteúdo que só aceita o mesmo host. Só leitura.
+
+| Rota (no host do painel) | O que faz |
+|---|---|
+| `POST /v1/admin/auth/pedir` `{ email }` | Envia o código só se for o e-mail do administrador. 202 sempre. |
+| `POST /v1/admin/auth/confirmar` `{ email, codigo }` | Abre a sessão do painel (cookie `__Host-aeon-admin`, `SameSite=Strict`). Vence com 12 h sem uso ou 7 dias de idade. |
+| `POST /v1/admin/auth/sair`, `GET /v1/admin/eu` | Sai e consulta a sessão. |
+| `GET /v1/admin/resumo` | Contas por tipo, movimento (criadas e ativas por período), conteúdo, servidor e série de 30 dias. |
+| `GET /v1/admin/contas?busca&filtro&ordem&pagina` | Lista de 25 em 25. Filtros: `todas`, `com_email`, `anonimas`, `encerradas`. |
+| `GET /v1/admin/contas/:id` | Conta com perfil, mapas e diário. **Fica registrado** (quem e quando) em `admin_acessos`. |
+| `GET /v1/admin/acessos` | Últimos 200 registros de entrada no painel e de contas abertas. |
+
+Os pedidos que mudam dados exigem `Origin` do próprio painel. O código do painel usa a mesma tabela de códigos do login (chave `admin:<e-mail>`), com as mesmas 5 tentativas e o mesmo bloqueio.
+
 ### Item de sincronização
 
 ```json
