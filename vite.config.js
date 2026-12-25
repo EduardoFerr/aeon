@@ -114,7 +114,7 @@ export default defineConfig({
         importScripts: ["sw-transicao.js"],
         globPatterns: ["**/*.{js,css,html,ico,png,svg}"],
         // email/: imagens usadas so nos e-mails do servidor (ficam no site, mas nao precisam do cache do app)
-        globIgnores: ["sw-transicao.js", "email/**"],
+        globIgnores: ["sw-transicao.js", "email/**", "screenshots/**"],
         // Sem fallback para a Home: URL inexistente vai a rede e recebe o 404.html. Os parametros de
         // consulta (/?profile, /?history...) sao ignorados ao procurar no precache, entao abrem o index.html offline.
         navigateFallback: null,
@@ -174,8 +174,13 @@ export default defineConfig({
       },
       includeAssets: ["favicon.ico", "robots.txt", "icons/*.png"],
       manifest: {
+        // "id" igual ao start_url: e a identidade que os aparelhos ja instalados tem hoje (nao trocar).
+        id: "/index.html",
         name: "Aeon Fool",
         short_name: "Aeon Fool",
+        lang: "pt-BR",
+        dir: "ltr",
+        categories: ["lifestyle", "books", "education"],
         description:
           "Explorando o Tarot de Thoth, de Aleister Crowley, com leituras e sabedoria esotérica.",
         start_url: "/index.html",
@@ -183,6 +188,13 @@ export default defineConfig({
         display: "standalone",
         theme_color: "#14101c",
         background_color: "#14101c",
+        // Capturas do dialogo de instalacao (e da ficha da loja). Ficam fora do precache.
+        screenshots: [1, 2, 3, 4].map((n) => ({
+          src: `/screenshots/tela-${n}.png`,
+          sizes: "1080x1920",
+          type: "image/png",
+          form_factor: "narrow",
+        })),
         icons: [
           {
             src: "/icons/android-chrome-192x192.png",
